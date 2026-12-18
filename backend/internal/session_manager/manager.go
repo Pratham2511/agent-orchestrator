@@ -1867,7 +1867,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if prep != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			m.discardClaimedTaskPreparation(cleanupCtx, prep)
-			m.cleanupAttachments(cleanupCtx, id)
 			cancel()
 		} else {
 			m.rollbackSpawnSeedRow(ctx, id)
