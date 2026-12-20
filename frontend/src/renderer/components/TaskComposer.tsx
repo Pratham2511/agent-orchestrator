@@ -1415,18 +1415,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const renewPreparation = () => {
 			if (preparation) void fetchWorkspaceFilePaths(preparation, hostId).catch(() => undefined);
 		};
+		renewPreparation();
+		const renewal = setInterval(renewPreparation, PREPARATION_RENEW_MS);
 		try {
-			renewPreparation();
-			let renewedAt = Date.now();
 			while (showsInstallProgress(job) && Date.now() < deadline) {
 				await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
-				if (Date.now() - renewedAt >= PREPARATION_RENEW_MS) {
-					renewPreparation();
-					renewedAt = Date.now();
-				}
 				job = await installJob();
 			}
 		} finally {
+			clearInterval(renewal);
 			setInstallingAgent(undefined);
 			setStatus(undefined);
 		}
