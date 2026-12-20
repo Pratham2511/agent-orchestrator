@@ -26,6 +26,7 @@ import (
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
@@ -1142,7 +1143,7 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 			return other, nil
 		}
 	}
-	return domain.AgentAccount{}, ports.ErrAgentAccountDefaultUnusable
+	return domain.AgentAccount{}, &ports.AgentAccountDefaultUnusableError{Provider: p, AccountID: account.ID, OtherLogin: r.mismatch}
 }
 
 func (s *Service) cachedReading(id string) *reading {
@@ -1593,6 +1594,21 @@ func (s *Service) ConsumeResetCredit(ctx context.Context, accountID, idempotency
 	return outcome, err
 }
 
+// reportDefaultUnusable sends a session start refused because the default
+// account lost its login to Sentry, so a pattern of lost logins shows.
+func reportDefaultUnusable(ctx context.Context, harness domain.AgentHarness, err error) {
+	var unusable *ports.AgentAccountDefaultUnusableError
+	if !errors.As(err, &unusable) {
+		return
+	}
+	reason := "signed_out"
+	if unusable.OtherLogin {
+		reason = "other_login"
+	}
+	sentryobs.CaptureBackground(context.WithoutCancel(ctx), err, "agent_accounts", "account_default_unusable",
+		map[string]string{"agent": string(harness), "reason": reason})
+}
+
 // BindSession pins a session to accountID for its harness's provider, or to the
 // provider's default when accountID is empty. Other harnesses have no accounts.
 func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
@@ -1609,6 +1625,7 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		// refused only when there is none.
 		account, err := s.newSessionAccount(ctx, p)
 		if err != nil {
+			reportDefaultUnusable(ctx, harness, err)
 			return err
 		}
 		if err := s.prepare(s.providers[p], account.Home); err != nil {

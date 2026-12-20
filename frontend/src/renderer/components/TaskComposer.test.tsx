@@ -1185,6 +1185,54 @@ describe("TaskComposer", () => {
 		expect(queryClient.getQueryData(agentReadinessQueryKey)).toEqual({ agents: [completed] });
 	});
 
+	it("waits for an agent still installing, then starts the task", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex", { installation: "not_installed" })] };
+		let jobStatus = "installing";
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [{ target: "codex", status: jobStatus }] } };
+			if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "codex", config: {} } } };
+		});
+		h.ensureTargetedReadiness.mockResolvedValue({ agents: [agentReadiness("codex", "Codex")] });
+		h.post.mockResolvedValue({ data: { workerId: "sess-installed" } });
+		const onCreated = vi.fn();
+		render(
+			<Wrap>
+				<TaskComposer projectId="proj-1" onCreated={onCreated} />
+			</Wrap>,
+		);
+		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "codex"));
+		fireEvent.click(screen.getByRole("button", { name: "Start task" }));
+
+		expect(await screen.findByText("Installing Codex… Your task starts when it finishes.")).toBeInTheDocument();
+		expect(h.post).not.toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything());
+		jobStatus = "succeeded";
+		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("sess-installed"), { timeout: 3_000 });
+		expect(screen.queryByText("Installing Codex… Your task starts when it finishes.")).not.toBeInTheDocument();
+	});
+
+	it("offers Sign in again for the default account that lost its login", async () => {
+		h.get.mockImplementation(async (path: string) => {
+			if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "codex", config: {} } } };
+		});
+		h.post.mockResolvedValueOnce({
+			error: { code: "AGENT_ACCOUNT_DEFAULT_UNUSABLE", message: "The default account is signed out", details: { provider: "codex", accountId: "acct-1" } },
+		});
+		render(
+			<Wrap>
+				<TaskComposer projectId="proj-1" onCreated={vi.fn()} />
+			</Wrap>,
+		);
+		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "codex"));
+		fireEvent.click(screen.getByRole("button", { name: "Start task" }));
+
+		expect(await screen.findByText("Your Codex account is signed out or now holds another login. Sign in again to start this task.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+		expect(useUiStore.getState().settingsModal).toEqual(expect.objectContaining({ section: "harness", focusAgentId: "codex" }));
+		expect(useUiStore.getState().accountLogin).toBe("acct-1");
+	});
+
 	it("starts a promptless worker when the task is empty", async () => {
 		const onCreated = vi.fn();
 		h.post.mockResolvedValueOnce({ data: { workerId: "sess-empty" } });

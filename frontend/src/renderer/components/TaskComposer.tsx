@@ -30,6 +30,8 @@ import {
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
 } from "../hooks/useAgentReadinessQuery";
+import { fetchInstallJobs, installJobsQueryKeyForHost, isFailedInstallJob, type InstallJob } from "../hooks/useHarnessUpdates";
+import { showsInstallProgress } from "./settings/harness/describe-harness";
 import { type FileAttachmentPayload, useFileAttachments } from "../hooks/useFileAttachments";
 import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
 import { useSettings } from "../hooks/useSettings";
@@ -131,6 +133,11 @@ function isChatOnlyAgent(agent: string | null | undefined): boolean {
 }
 
 const READINESS_RECONCILE_CODES = new Set(["AGENT_BINARY_NOT_FOUND", "AGENT_AUTH_REQUIRED", "CHAT_AUTH_REQUIRED"]);
+const SIGN_IN_AGAIN_CODES = new Set(["AGENT_ACCOUNT_DEFAULT_UNUSABLE", "AGENT_ACCOUNT_SIGNED_OUT"]);
+const INSTALL_POLL_MS = 1_000;
+const INSTALL_WAIT_MS = 15 * 60_000;
+// The legacy system install names Claude Code's install job "claude".
+const INSTALL_TARGET_ALIASES: Record<string, string> = { "claude-code": "claude" };
 
 function cancelTaskPreparation(token: string, hostId?: string): void {
 	if (!token) return;
@@ -280,7 +287,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "sign-in-again" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [signInTarget, setSignInTarget] = useState<{ agent: string; accountId?: string }>();
+	const [installingAgent, setInstallingAgent] = useState<string>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	useEffect(() => setAccountPicks({}), [hostId]);
@@ -1370,6 +1379,43 @@ export function useTaskLaunch({ projectId, hostId }: {
 		};
 	};
 
+	const waitForAgentInstall = async (agentId: string) => {
+		if (agentCatalog?.agents.find((item) => item.id === agentId)?.installation.state === "installed") return;
+		const installJob = async (): Promise<InstallJob | undefined> => {
+			try {
+				const jobs = await fetchInstallJobs(hostId);
+				queryClient.setQueryData(installJobsQueryKeyForHost(hostId), jobs);
+				const agentJobs = jobs.filter((job) => job.target === agentId || job.target === INSTALL_TARGET_ALIASES[agentId]);
+				return agentJobs.find(showsInstallProgress) ?? agentJobs.find((job) => job.target === agentId) ?? agentJobs[0];
+			} catch {
+				return undefined;
+			}
+		};
+		let job = await installJob();
+		if (!showsInstallProgress(job)) return;
+		const label = availableAgents?.find((item) => item.id === agentId)?.label || agentLabel(agentId);
+		setInstallingAgent(label);
+		setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}… Your task starts when it finishes." }));
+		try {
+			const deadline = Date.now() + INSTALL_WAIT_MS;
+			while (showsInstallProgress(job) && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
+				job = await installJob();
+			}
+		} finally {
+			setInstallingAgent(undefined);
+			setStatus(undefined);
+		}
+		if (isFailedInstallJob(job)) {
+			throw new TaskCreateError(t("newTask.agentInstallFailed", { agent: label, defaultValue: "{{agent}} could not be installed. Open Agents settings to try again." }), "AGENT_INSTALL_FAILED");
+		}
+		try {
+			cacheAgentReadiness(queryClient, await ensureAgentReadiness([agentId], "launch", hostId), hostId);
+		} catch {
+			// The launch reports a missing agent itself.
+		}
+	};
+
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) {
@@ -1380,6 +1426,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setError(undefined);
 		setStatus(undefined);
 		setErrorAction(undefined);
+		setSignInTarget(undefined);
 		setFallbackAction(undefined);
 		const heldPreparation = taskPreparationRef.current;
 		launchingPreparationRef.current = heldPreparation;
@@ -1439,6 +1486,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
 			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
+			if (!isCloudProject && !isStandalone && request.agent) await waitForAgentInstall(request.agent);
 			let sessionId: string;
 			try {
 				sessionId = await createTask(createRequest);
@@ -1510,6 +1558,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (err.code === "AGENT_BINARY_NOT_FOUND") {
 					setErrorAction("install-agent");
 					message = t("newTask.agentNotInstalled", { defaultValue: "This agent is not installed. Open Agents settings to install it, then try again." });
+				} else if (err.code === "AGENT_INSTALL_FAILED") {
+					setErrorAction("install-agent");
+				} else if (err.code && SIGN_IN_AGAIN_CODES.has(err.code) && !isCloudProject) {
+					const agent = replay?.agent ?? selectedAgent;
+					const failedAccountId = typeof err.details?.accountId === "string" ? err.details.accountId : replay ? replay.accountId : accountId;
+					setSignInTarget({ agent, ...(failedAccountId ? { accountId: failedAccountId } : {}) });
+					setErrorAction("sign-in-again");
+					message = t("newTask.accountSignedOut", {
+						agent: availableAgents?.find((item) => item.id === agent)?.label || agentLabel(agent),
+						defaultValue: "Your {{agent}} account is signed out or now holds another login. Sign in again to start this task.",
+					});
 				} else if (err.code === "DEFAULT_BRANCH_UNRESOLVED") {
 					message = t("newTask.branchUnresolved", { defaultValue: "Choose a base branch in project settings, then start again." });
 				} else if (err.code === "BRANCH_ALREADY_EXISTS") {
@@ -1728,7 +1787,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
 		status,
-		errorAction: errorAction === "install-agent" ? {
+		installingAgent,
+		errorAction: errorAction === "sign-in-again" && signInTarget ? {
+			label: t("newTask.signInAgain", { defaultValue: "Sign in again" }),
+			onClick: () => openGlobalSettings("harness", {
+				focusAgentId: signInTarget.agent,
+				...(hostId ? { hostId } : {}),
+				harnessView: "local",
+				...(signInTarget.accountId && !hostId ? { loginAccountId: signInTarget.accountId } : { startLogin: true }),
+				preserveProject: true,
+			}),
+		} : errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
 		} : errorAction === "open-compute" ? {
