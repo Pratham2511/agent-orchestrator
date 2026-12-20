@@ -1406,11 +1406,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 				return undefined;
 			}
 		};
-		let job = await installJob();
-		if (!showsInstallProgress(job)) return;
-		const label = availableAgents?.find((item) => item.id === agentId)?.label || agentLabel(agentId);
-		setInstallingAgent(label);
-		setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}… Your task starts when it finishes." }));
 		// Reading a held preparation's files restarts its expiry, so its staged files outlast the wait.
 		const renewPreparation = () => {
 			if (preparation) void fetchWorkspaceFilePaths(preparation, hostId).catch(() => undefined);
@@ -1418,6 +1413,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		renewPreparation();
 		const renewal = setInterval(renewPreparation, PREPARATION_RENEW_MS);
 		try {
+			let job = await installJob();
+			if (!showsInstallProgress(job)) return;
+			const label = availableAgents?.find((item) => item.id === agentId)?.label || agentLabel(agentId);
+			setInstallingAgent(label);
+			setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}… Your task starts when it finishes." }));
 			try {
 				while (showsInstallProgress(job) && Date.now() < deadline) {
 					await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
