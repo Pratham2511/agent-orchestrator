@@ -32,6 +32,7 @@ import {
 } from "../hooks/useAgentReadinessQuery";
 import { fetchInstallJobs, installJobsQueryKeyForHost, installJobsQueryOptions, isFailedInstallJob, type InstallJob } from "../hooks/useHarnessUpdates";
 import { showsInstallProgress } from "./settings/harness/describe-harness";
+import { fetchWorkspaceFilePaths } from "../hooks/useConversation";
 import { type FileAttachmentPayload, useFileAttachments } from "../hooks/useFileAttachments";
 import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
 import { useSettings } from "../hooks/useSettings";
@@ -136,6 +137,7 @@ const READINESS_RECONCILE_CODES = new Set(["AGENT_BINARY_NOT_FOUND", "AGENT_AUTH
 const SIGN_IN_AGAIN_CODES = new Set(["AGENT_ACCOUNT_DEFAULT_UNUSABLE", "AGENT_ACCOUNT_SIGNED_OUT"]);
 const INSTALL_POLL_MS = 1_000;
 const INSTALL_WAIT_MS = 15 * 60_000;
+const PREPARATION_RENEW_MS = 60_000;
 // The legacy system install names Claude Code's install job "claude".
 const INSTALL_TARGET_ALIASES: Record<string, string> = { "claude-code": "claude" };
 
@@ -1277,7 +1279,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const projectError = isCloudProject || isStandalone ? undefined : projectQuery.error;
 	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : (settings === undefined ? settingsError : undefined) ?? standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
-			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
+			(agentsQuery.isSuccess && !remoteAgentInstalling && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
 		if (isCloudProject && endpointId) {
 			// The endpoint's models: the control plane asks the endpoint again.
@@ -1390,7 +1392,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		};
 	};
 
-	const waitForAgentInstall = async (agentId: string) => {
+	const waitForAgentInstall = async (agentId: string, preparation?: string) => {
 		if (agentCatalog?.agents.find((item) => item.id === agentId)?.installation.state === "installed") return;
 		const deadline = Date.now() + INSTALL_WAIT_MS;
 		const installJob = async (): Promise<InstallJob | undefined> => {
@@ -1409,9 +1411,19 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const label = availableAgents?.find((item) => item.id === agentId)?.label || agentLabel(agentId);
 		setInstallingAgent(label);
 		setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}… Your task starts when it finishes." }));
+		// Reading a held preparation's files restarts its expiry, so its staged files outlast the wait.
+		const renewPreparation = () => {
+			if (preparation) void fetchWorkspaceFilePaths(preparation, hostId).catch(() => undefined);
+		};
 		try {
+			renewPreparation();
+			let renewedAt = Date.now();
 			while (showsInstallProgress(job) && Date.now() < deadline) {
 				await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
+				if (Date.now() - renewedAt >= PREPARATION_RENEW_MS) {
+					renewPreparation();
+					renewedAt = Date.now();
+				}
 				job = await installJob();
 			}
 		} finally {
@@ -1499,7 +1511,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
 			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
-			if (!isCloudProject && !isStandalone && request.agent) await waitForAgentInstall(request.agent);
+			if (!isCloudProject && !isStandalone && request.agent) await waitForAgentInstall(request.agent, request.taskPreparation);
 			let sessionId: string;
 			try {
 				sessionId = await createTask(createRequest);

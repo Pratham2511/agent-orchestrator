@@ -477,6 +477,7 @@ describe("TaskComposer", () => {
 		});
 		render(<Wrap><TaskComposer hostId="box-a" projectId="project-a" onCreated={onCreated} /></Wrap>);
 		await waitFor(() => expect(startTask()).toBeEnabled());
+		expect(screen.queryByText("No agent is ready on this host. Configure one there first.")).not.toBeInTheDocument();
 		fireEvent.click(startTask());
 		expect(await screen.findByText("Installing Claude Code… Your task starts when it finishes.")).toBeInTheDocument();
 		expect(h.remotePost.mock.calls.some(([path]) => path === "/api/v1/orchestrators/delegate")).toBe(false);
