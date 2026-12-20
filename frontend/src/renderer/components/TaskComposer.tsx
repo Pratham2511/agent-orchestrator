@@ -30,7 +30,7 @@ import {
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
 } from "../hooks/useAgentReadinessQuery";
-import { fetchInstallJobs, installJobsQueryKeyForHost, isFailedInstallJob, type InstallJob } from "../hooks/useHarnessUpdates";
+import { fetchInstallJobs, installJobsQueryKeyForHost, installJobsQueryOptions, isFailedInstallJob, type InstallJob } from "../hooks/useHarnessUpdates";
 import { showsInstallProgress } from "./settings/harness/describe-harness";
 import { type FileAttachmentPayload, useFileAttachments } from "../hooks/useFileAttachments";
 import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
@@ -138,6 +138,14 @@ const INSTALL_POLL_MS = 1_000;
 const INSTALL_WAIT_MS = 15 * 60_000;
 // The legacy system install names Claude Code's install job "claude".
 const INSTALL_TARGET_ALIASES: Record<string, string> = { "claude-code": "claude" };
+
+function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()));
+	});
+	return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+}
 
 function cancelTaskPreparation(token: string, hostId?: string): void {
 	if (!token) return;
@@ -1237,6 +1245,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection && !endpointConnection;
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
+	const remoteInstallJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(hostId) && !isCloudProject && !isStandalone });
+	const remoteAgentInstalling = Boolean(hostId) && Boolean(remoteInstallJobs.data?.some((job) =>
+		(job.target === selectedAgent || job.target === INSTALL_TARGET_ALIASES[selectedAgent]) && showsInstallProgress(job)));
 	const canSubmit =
 		hostConnected &&
 		Boolean(projectId) &&
@@ -1245,7 +1256,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(!usesChatPermissions || !permissionDiscovery.isPending) &&
 		(!isStandalone || selectedAgent !== "") &&
 		selectedAgent !== "" &&
-		(!hostId || Boolean(agentCatalog?.agents.some((candidate) => candidate.id === selectedAgent && isLaunchableAgent(candidate)))) &&
+		(!hostId || remoteAgentInstalling || Boolean(agentCatalog?.agents.some((candidate) => candidate.id === selectedAgent && isLaunchableAgent(candidate)))) &&
 		(isCloudProject || isStandalone || projectQuery.data !== undefined) &&
 		settings !== undefined &&
 		(!hostId || agentsQuery.isSuccess) &&
@@ -1381,9 +1392,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 	const waitForAgentInstall = async (agentId: string) => {
 		if (agentCatalog?.agents.find((item) => item.id === agentId)?.installation.state === "installed") return;
+		const deadline = Date.now() + INSTALL_WAIT_MS;
 		const installJob = async (): Promise<InstallJob | undefined> => {
 			try {
-				const jobs = await fetchInstallJobs(hostId);
+				const jobs = await beforeDeadline(fetchInstallJobs(hostId), deadline);
+				if (!jobs) return undefined;
 				queryClient.setQueryData(installJobsQueryKeyForHost(hostId), jobs);
 				const agentJobs = jobs.filter((job) => job.target === agentId || job.target === INSTALL_TARGET_ALIASES[agentId]);
 				return agentJobs.find(showsInstallProgress) ?? agentJobs.find((job) => job.target === agentId) ?? agentJobs[0];
@@ -1397,7 +1410,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setInstallingAgent(label);
 		setStatus(t("newTask.agentInstalling", { agent: label, defaultValue: "Installing {{agent}}… Your task starts when it finishes." }));
 		try {
-			const deadline = Date.now() + INSTALL_WAIT_MS;
 			while (showsInstallProgress(job) && Date.now() < deadline) {
 				await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
 				job = await installJob();
@@ -1410,7 +1422,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			throw new TaskCreateError(t("newTask.agentInstallFailed", { agent: label, defaultValue: "{{agent}} could not be installed. Open Agents settings to try again." }), "AGENT_INSTALL_FAILED");
 		}
 		try {
-			cacheAgentReadiness(queryClient, await ensureAgentReadiness([agentId], "launch", hostId), hostId);
+			const readiness = await beforeDeadline(ensureAgentReadiness([agentId], "launch", hostId), deadline);
+			if (readiness) cacheAgentReadiness(queryClient, readiness, hostId);
 		} catch {
 			// The launch reports a missing agent itself.
 		}

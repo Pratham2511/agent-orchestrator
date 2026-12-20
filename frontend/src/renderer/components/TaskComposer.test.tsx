@@ -457,6 +457,33 @@ describe("TaskComposer", () => {
 		expect(screen.queryByText("No agent is ready on this host. Configure one there first.")).not.toBeInTheDocument();
 	});
 
+	it("lets a remote task wait for its agent still installing on the host", async () => {
+		const installing = agentReadiness("claude-code", "Claude Code", { installation: "not_installed" });
+		h.agentCatalog = { agents: [installing] };
+		let jobStatus = "installing";
+		const onCreated = vi.fn();
+		h.remoteGet.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [{ target: "claude-code", status: jobStatus }] } };
+			if (path.includes("/models")) return { data: { agent: "claude-code", selectionMode: "text", models: [], allowCustom: true } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: [] } };
+			return { data: { status: "ok", project: { id: "project-a", config: { worker: { agent: "claude-code" } } } } };
+		});
+		h.ensureTargetedReadiness.mockResolvedValue({ agents: [agentReadiness("claude-code", "Claude Code")] });
+		h.remotePost.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [installing] } };
+			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "" } };
+			if (path === "/api/v1/orchestrators/delegate") return { data: { workerId: "remote-installed" } };
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer hostId="box-a" projectId="project-a" onCreated={onCreated} /></Wrap>);
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		expect(await screen.findByText("Installing Claude Code… Your task starts when it finishes.")).toBeInTheDocument();
+		expect(h.remotePost.mock.calls.some(([path]) => path === "/api/v1/orchestrators/delegate")).toBe(false);
+		jobStatus = "succeeded";
+		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("remote-installed"), { timeout: 3_000 });
+	});
+
 	it("creates a remote project task through its host, not the local daemon", async () => {
 		h.agentCatalog = { agents: [agentReadiness("opencode", "OpenCode", { authentication: "unknown" })] };
 		const onCreated = vi.fn();
