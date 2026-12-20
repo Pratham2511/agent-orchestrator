@@ -35,10 +35,12 @@ type AgentAccountDefaultUnusableError struct {
 	OtherLogin bool
 }
 
+// Error is ErrAgentAccountDefaultUnusable's message.
 func (e *AgentAccountDefaultUnusableError) Error() string {
 	return ErrAgentAccountDefaultUnusable.Error()
 }
 
+// Is matches ErrAgentAccountDefaultUnusable.
 func (e *AgentAccountDefaultUnusableError) Is(target error) bool {
 	return target == ErrAgentAccountDefaultUnusable
 }
