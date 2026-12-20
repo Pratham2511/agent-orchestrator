@@ -2228,6 +2228,7 @@
 	"report.email": "E-posta",
 	"report.github": "GitHub",
 	"report.githubAction": "Kopyala ve GitHub Sorunu Oluştur",
+	"report.security": "Güvenlik açığını gizli olarak bildir",
 	"report.heading": "Ne yanlış gitti?",
 	"report.title": "Sorun bildir",
 	"report.titleLabel": "Başlık",

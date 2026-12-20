@@ -2267,6 +2267,7 @@
 	"report.email": "Email",
 	"report.github": "GitHub",
 	"report.githubAction": "Copy & Create GitHub Issue",
+	"report.security": "Report a vulnerability privately",
 	"report.heading": "What went wrong?",
 	"report.title": "Report a problem",
 	"report.titleLabel": "Title",
