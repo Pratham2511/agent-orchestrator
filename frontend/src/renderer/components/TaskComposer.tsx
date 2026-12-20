@@ -1418,23 +1418,26 @@ export function useTaskLaunch({ projectId, hostId }: {
 		renewPreparation();
 		const renewal = setInterval(renewPreparation, PREPARATION_RENEW_MS);
 		try {
-			while (showsInstallProgress(job) && Date.now() < deadline) {
-				await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
-				job = await installJob();
+			try {
+				while (showsInstallProgress(job) && Date.now() < deadline) {
+					await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
+					job = await installJob();
+				}
+			} finally {
+				setInstallingAgent(undefined);
+				setStatus(undefined);
+			}
+			if (isFailedInstallJob(job)) {
+				throw new TaskCreateError(t("newTask.agentInstallFailed", { agent: label, defaultValue: "{{agent}} could not be installed. Open Agents settings to try again." }), "AGENT_INSTALL_FAILED");
+			}
+			try {
+				const readiness = await beforeDeadline(ensureAgentReadiness([agentId], "launch", hostId), deadline);
+				if (readiness) cacheAgentReadiness(queryClient, readiness, hostId);
+			} catch {
+				// The launch reports a missing agent itself.
 			}
 		} finally {
 			clearInterval(renewal);
-			setInstallingAgent(undefined);
-			setStatus(undefined);
-		}
-		if (isFailedInstallJob(job)) {
-			throw new TaskCreateError(t("newTask.agentInstallFailed", { agent: label, defaultValue: "{{agent}} could not be installed. Open Agents settings to try again." }), "AGENT_INSTALL_FAILED");
-		}
-		try {
-			const readiness = await beforeDeadline(ensureAgentReadiness([agentId], "launch", hostId), deadline);
-			if (readiness) cacheAgentReadiness(queryClient, readiness, hostId);
-		} catch {
-			// The launch reports a missing agent itself.
 		}
 	};
 
