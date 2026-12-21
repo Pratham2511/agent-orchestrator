@@ -7,7 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const oxlint = path.join(root, "frontend/node_modules/oxlint/bin/oxlint");
 const run = spawnSync(
 	process.execPath,
-	[oxlint, "--config", "frontend/lint/directives.oxlintrc.json", "--report-unused-disable-directives", "--format=json", "frontend/src", "packages/product-ui/src"],
+	[oxlint, "--config", "frontend/.oxlintrc.directives.json", "--report-unused-disable-directives", "--format=json", "frontend/src", "packages/product-ui/src"],
 	{ cwd: root, encoding: "utf8", maxBuffer: 256 << 20 },
 );
 let report;

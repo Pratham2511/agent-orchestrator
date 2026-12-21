@@ -1,8 +1,8 @@
 {
-	"extends": ["../.oxlintrc.json"],
+	"extends": ["./.oxlintrc.json"],
 	"plugins": ["react"],
 	"categories": { "correctness": "off" },
-	"ignorePatterns": ["**/node_modules/**", "**/*.gen.ts", "**/src/docs/**"],
+	"ignorePatterns": ["**/node_modules/**", "**/*.gen.ts"],
 	"rules": {
 		"react/rules-of-hooks": "error",
 		"react/exhaustive-deps": "error"
