@@ -24,7 +24,7 @@ if [[ $# -eq 0 ]]; then
 	done
 	exit "$failed"
 fi
-[[ " ${modes[*]} " == *" $1 "* ]] || { printf 'Usage: %s [%s]\n' "$0" "${modes[*]}" >&2; exit 2; }
+[[ " ${modes[*]} " == *" $1 "* && "$1" != *" "* ]] || { printf 'Usage: %s [%s]\n' "$0" "${modes[*]}" >&2; exit 2; }
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
