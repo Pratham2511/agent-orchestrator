@@ -455,7 +455,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				throw cause;
 			}
 		},
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[agentBusy, agentSwitchMenu?.fast, pendingSwitch, sendConversation],
 	);
 	const send = useCallback(
@@ -473,7 +472,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			dropAnchor(anchor);
 			throw cause;
 		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [steerConversation]);
 	// A new agent brings its own models and options: reload them uncached, so
 	// the outgoing agent's never stay in the menu (desktop's

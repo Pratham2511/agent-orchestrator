@@ -210,7 +210,6 @@ function SpawnPage() {
 		// Usable now: kept from here on, so a later blip never moves the page.
 		if (isCloudHost(auto.hostId) || machineHosts.some((host) => host.id === auto.hostId)) hostSettled.current = true;
 		// resetHostChoice only clears state; it changes with every render.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [cloud, cloudResolved, configResolved, currentHostId, draftRestored, hostStates, machineHosts, phoneNetwork, routeHostId, selectedHostId]);
 
 	// Opened on a machine whose last try failed, ask again now instead of at the
