@@ -268,7 +268,7 @@ function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly
 		const x = placed.current[chosenNow.current];
 		if (x !== undefined) rail.current?.scrollTo({ x: Math.max(0, x - space.xl), animated: false });
 	};
-	useEffect(() => { if (visible) reveal(); }, [visible]);
+	useEffect(() => { if (visible) reveal(); }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
 	return (
 		<ScrollView
 			ref={rail}

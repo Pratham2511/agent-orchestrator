@@ -38,9 +38,9 @@ export async function computerName(
 
 // The slice of Electron's ipcMain these handlers need, so tests need no Electron.
 type IpcMainLike = {
-	// The listener
-	// args must unify Electron's IpcMain (any[]) with a test fake (unknown[]),
-	// and `never[]` rejects both; `any[]` here leaks nowhere past registration.
+	// The listener args must unify Electron's IpcMain (any[]) with a test fake
+	// (unknown[]), and `never[]` rejects both; `any[]` here leaks nowhere past
+	// registration.
 	handle(channel: string, listener: (event: unknown, ...args: any[]) => Promise<unknown>): void;
 };
 
