@@ -94,7 +94,6 @@ export function TitlebarNav({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chromeKey]);
 
-  if (!isMac && !isLinux) return null;
   // Native fullscreen changes only the horizontal traffic-light reserve.
   // Sidebar and route state must never move the navigation centerline.
   const leftClass = !isMac
@@ -162,6 +161,8 @@ export function TitlebarNav({
     observer.observe(sidebar);
     return () => observer.disconnect();
   }, [leftSidebarV2, showBrand]);
+
+  if (!isMac && !isLinux) return null;
 
   // Left sidebar v2, open: only the toggle, lined up over the sidebar's Search
   // button (the sidebar header's 12px inset, then the 28px button). The brand
