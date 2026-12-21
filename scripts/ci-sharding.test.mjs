@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -197,4 +197,14 @@ test('vitest matrix and command agree on two complete shards', () => {
   assert.match(block, /timeout-minutes: 30/);
   assert.match(job(go, 'backend-core'), /timeout-minutes: 20/);
   assert.match(job(go, 'storage-race'), /timeout-minutes: 30/);
+});
+
+test('a workflow names every standalone test script', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const dir = join(root, '.github/workflows');
+  const workflows = readdirSync(dir).map(name => readFileSync(join(dir, name), 'utf8')).join('\n');
+  const scripts = execFileSync('git', ['ls-files', '*.test.sh', '*.node-test.mjs', 'scripts/*.test.mjs', '.github/scripts/*.test.mjs'], { cwd: root, encoding: 'utf8' })
+    .trim().split('\n');
+  assert.ok(scripts.length > 1);
+  assert.deepEqual(scripts.filter(path => !workflows.includes(path.replace(/^frontend\//, ''))), []);
 });

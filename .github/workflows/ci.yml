@@ -91,6 +91,12 @@ jobs:
       - name: Test CI scripts
         run: node --test scripts/ci-lanes.test.mjs scripts/ci-go-affected.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs
 
+      - name: Test self-hosted setup script
+        run: bash scripts/setup-self-hosted.test.sh
+
+      - name: Test credential leak scanner
+        run: sh test/credential-vault/check-no-leak.test.sh
+
   ci-ok:
     # Run on any success/failure/skip outcome, but skip when the run itself is
     # cancelled so a superseded PR run does not queue a zombie ci-ok job that

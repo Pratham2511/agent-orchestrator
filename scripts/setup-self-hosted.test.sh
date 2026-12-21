@@ -2,6 +2,30 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/setup-self-hosted.sh"
+modes=(
+	release-channels bootstrap-nightly release-arm64 bootstrap-arch bootstrap-dnf bad-tmux
+	no-systemd inactive-systemd prune symlinked-home failed-restarts failed-first-install
+	failed-readiness failed-mac-bootstrap failed-mac-readiness failed-mac-first
+	relative-current concurrent interrupted piped tunnel-pairing tunnel-pairing-code
+	tunnel-pairing-legacy tunnel-unavailable tunnel-linked
+)
+if [[ $# -eq 0 ]]; then
+	logs="$(mktemp -d)"
+	trap 'rm -rf "$logs"' EXIT
+	pids=()
+	for mode in "${modes[@]}"; do
+		"$BASH" "$0" "$mode" > "$logs/$mode" 2>&1 &
+		pids+=("$!")
+	done
+	failed=0
+	for i in "${!modes[@]}"; do
+		wait "${pids[$i]}" || { failed=1; printf 'FAIL %s\n' "${modes[$i]}" >&2; }
+		cat "$logs/${modes[$i]}"
+	done
+	exit "$failed"
+fi
+[[ " ${modes[*]} " == *" $1 "* ]] || { printf 'Usage: %s [%s]\n' "$0" "${modes[*]}" >&2; exit 2; }
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/pkg/resources/daemon" "$tmp/pkg/resources/acp-runtime/node/bin" \
@@ -600,6 +624,5 @@ PY
 			! grep -q 'Pair this host' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 		fi
 		;;
-	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|bad-tmux|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked}\n' "$0" >&2; exit 2 ;;
 esac
 printf 'PASS %s\n' "$1"
